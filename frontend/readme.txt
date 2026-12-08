@@ -33,7 +33,8 @@ This repo is a small **image ingestion + face detection** system with:
 - Periodic scan loop ensures:
   - missing thumbnails are reprocessed
   - deleted files are cleaned up
-  - stalled/errored items get retried
+  - errored items get retried up to 3 times, then left as `error`
+  - items left `processing` by a crash are re-queued on startup
 
 #### processor.py
 - Runs periodically (from scanner loop).
@@ -43,18 +44,21 @@ This repo is a small **image ingestion + face detection** system with:
   - Marks `status = "processed"` (or `error` on failure)
 
 #### face_engine.py
-- Uses **MediaPipe** face detection + **OpenCV** to:
+- Uses **MediaPipe** face detection + **OpenCV** + **DeepFace (FaceNet)** to:
   - detect faces in the original image
-  - add a `Face` record per detection (bounding box + placeholder encoding)
   - crop the face region with padding and save to `/app/data/faces/face_{face_id}.jpg`
+  - compute a 128-d FaceNet embedding for each crop
+  - assign the face to the person whose average embedding is closest (cosine distance < 0.45), or create a new "Unknown" person
+  - faces whose embedding fails stay unassigned
+- Re-processing a photo replaces its faces instead of duplicating them.
 
 ---
 
 ## 🧩 Frontend (index.html)
 A simple static dashboard that:
 
-- Polls `http://localhost:8000/people` to show detected face crops in a grid
-- Polls `http://localhost:8000/gallery` to show thumbnails for processed photos
+- Polls `/people` to show people (rename them inline)
+- Polls `/gallery` to show thumbnails for processed photos (subfolders supported)
 - Refreshes every **5 seconds** to reflect newly processed images
 
 ---
@@ -81,8 +85,13 @@ docker-compose up --build
 
 Then:
 
-- Drop images into photos (on host)  
-- Open the UI: index.html in a browser (or serve it via a simple web server)
+- Drop images into `data/photos` (on host; subfolders are fine)
+- Open the UI at `http://localhost:8000/ui/index.html`
+
+### Login & remote access
+- Set `LOCALVISION_PASSWORD` (and optionally `LOCALVISION_USER`, default `admin`) in a `.env` file next to `docker-compose.yml` to require a login for the API, images and UI.
+- The Cloudflare tunnel is **off by default**. After setting a password, start it with `docker compose --profile tunnel up` and use the URL it prints.
+- To let a UI hosted elsewhere call the API, list its origin(s) in `LOCALVISION_CORS_ORIGINS` (comma-separated).
 
 > The backend exposes `http://localhost:8000/`, `http://localhost:8000/gallery`, `.../people`, etc.
 

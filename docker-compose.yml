@@ -7,9 +7,17 @@ services:
       - ./data:/app/data
     ports:
       - "8000:8000"
+    environment:
+      # Set these (e.g. in a .env file next to this one) to require a login.
+      LOCALVISION_USER: ${LOCALVISION_USER:-admin}
+      LOCALVISION_PASSWORD: ${LOCALVISION_PASSWORD:-}
 
+  # Public internet tunnel. Off by default; start it with
+  #   docker compose --profile tunnel up
+  # and only after setting LOCALVISION_PASSWORD.
   cloudflared:
     image: cloudflare/cloudflared:latest
+    profiles: ["tunnel"]
     depends_on:
       - backend
     command: tunnel --url http://backend:8000

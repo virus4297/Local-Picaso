@@ -45,11 +45,12 @@
         async function savePersonName(personId, name, button) {
             try {
                 button.disabled = true;
-                await fetch(`${API}/people/${personId}`, {
+                const res = await fetch(`${API}/people/${personId}`, {
                     method: 'PUT',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({ name })
                 });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
             } catch (err) {
                 console.error('Failed to save name:', err);
                 alert('Unable to save name. Try again.');
@@ -73,14 +74,19 @@
 
                         const cleanUrl = person.url.startsWith('/') ? person.url : `/${person.url}`;
                         div.innerHTML = `
-                            <img src="${API}${cleanUrl}" alt="Person ${person.person_id}">
+                            <img>
                             <div class="person-info">
-                                <input class="person-name" type="text" value="${person.name}" placeholder="Name this person" />
+                                <input class="person-name" type="text" placeholder="Name this person" />
                                 <button class="save-button">Save</button>
                             </div>
                         `;
+                        // Set user-controlled values as properties, never as HTML.
+                        const img = div.querySelector('img');
+                        img.src = `${API}${cleanUrl}`;
+                        img.alt = `Person ${person.person_id ?? ''}`;
 
                         const input = div.querySelector('.person-name');
+                        input.value = person.name;
                         const button = div.querySelector('.save-button');
 
                         input.addEventListener('input', () => {
@@ -110,11 +116,15 @@
                         const card = document.createElement('div');
                         card.className = 'card';
                         card.innerHTML = `
-                            <img src="${API}${photo.thumb_url}" alt="${photo.filename}">
+                            <img>
                             <div class="card-info">
-                                <div class="filename">${photo.filename}</div>
+                                <div class="filename"></div>
                             </div>
                         `;
+                        const img = card.querySelector('img');
+                        img.src = `${API}${photo.thumb_url}`;
+                        img.alt = photo.filename;
+                        card.querySelector('.filename').textContent = photo.filename;
                         galleryContainer.appendChild(card);
                     });
                 }

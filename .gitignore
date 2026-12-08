@@ -1,2 +1,6 @@
 /data
-/backend/app/data/
+/backend/app/data
+__pycache__/
+*.pyc
+.env
+/cloudflared

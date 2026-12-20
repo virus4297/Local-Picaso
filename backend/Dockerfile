@@ -15,5 +15,9 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy the code
 COPY . .
 
-# Start the server
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
+# Keep downloaded DeepFace weights (~90 MB) in the mounted data folder so
+# they survive rebuilds and aren't re-downloaded.
+ENV DEEPFACE_HOME=/app/data/models
+
+# Start the server (restart the container to pick up code changes)
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

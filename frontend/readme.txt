@@ -20,7 +20,10 @@ This repo is a small **image ingestion + face detection** system with:
   - `/` → status
   - `/photos` → all photo records
   - `/gallery` → processed photos with thumbnail URLs
-  - `/people` → detected faces with URLs to cropped face images
+  - `/people` → one card per person, plus unassigned faces
+  - `GET /people/{id}` → a person's faces and the photos they appear in
+  - `PUT /people/{id}` → rename; `POST /people/{id}/merge` → merge into another person
+  - `PUT /faces/{id}/person` → move one face to another person, a new person, or unassigned
   - `/faces` → raw face DB records
 
 - Starts a background **scanner thread** on startup watching ` /app/data/photos`.
@@ -51,6 +54,8 @@ This repo is a small **image ingestion + face detection** system with:
   - assign the face to the person whose average embedding is closest (cosine distance < 0.45), or create a new "Unknown" person
   - faces whose embedding fails stay unassigned
 - Re-processing a photo replaces its faces instead of duplicating them.
+- The detector is loaded once; photos are rotated per their EXIF orientation.
+- FaceNet weights are cached in `data/models/` (set by `DEEPFACE_HOME`), so rebuilds don't re-download them.
 
 ---
 
@@ -58,6 +63,8 @@ This repo is a small **image ingestion + face detection** system with:
 A simple static dashboard that:
 
 - Polls `/people` to show people (rename them inline)
+- Click a person to see their photos, merge them with someone else, or move a wrong face out ("Not them")
+- Unassigned faces have an "Assign to…" picker
 - Polls `/gallery` to show thumbnails for processed photos (subfolders supported)
 - Refreshes every **5 seconds** to reflect newly processed images
 

@@ -139,6 +139,50 @@ app.mount("/ui", StaticFiles(directory="/app/frontend"), name="frontend")
 class PersonNameUpdate(BaseModel):
     name: str
 
+class PersonMerge(BaseModel):
+    into_person_id: int
+
+class FaceAssign(BaseModel):
+    # Target person; None leaves the face unassigned. new_person=True ignores
+    # person_id and moves the face to a brand-new person ("not this person").
+    person_id: Optional[int] = None
+    new_person: bool = False
+
+
+def gallery_item(p: Photo) -> dict:
+    # Photos can live in subfolders, so link by path relative to the photos root.
+    rel_path = os.path.relpath(p.file_path, PHOTOS_DIR).replace(os.sep, "/")
+    return {
+        "id": p.id,
+        "filename": p.filename,
+        "full_url": f"/content/photos/{quote(rel_path)}",
+        "thumb_url": f"/content/thumbs/{quote(os.path.basename(thumb_path(p)))}"
+    }
+
+
+def face_item(face: Face) -> dict:
+    return {
+        "face_id": face.id,
+        "photo_id": face.photo_id,
+        "person_id": face.person_id,
+        "url": f"/content/faces/face_{face.id}.jpg"
+    }
+
+
+def _faces_changed():
+    # Imported lazily: face_engine imports this module.
+    from app.services.face_engine import invalidate_centroids
+    invalidate_centroids()
+
+
+def _delete_if_empty(session: Session, person_id: Optional[int]):
+    if person_id is None:
+        return
+    if session.exec(select(Face).where(Face.person_id == person_id).limit(1)).first() is None:
+        person = session.get(Person, person_id)
+        if person:
+            session.delete(person)
+
 # 6. Endpoints
 @app.get("/")
 def root():
@@ -210,17 +254,78 @@ def get_gallery():
     with Session(engine) as session:
         statement = select(Photo).where(Photo.status == "processed")
         photos = session.exec(statement).all()
-        gallery = []
-        for p in photos:
-            # Photos can live in subfolders, so link by path relative to the photos root.
-            rel_path = os.path.relpath(p.file_path, PHOTOS_DIR).replace(os.sep, "/")
-            gallery.append({
-                "id": p.id,
-                "filename": p.filename,
-                "full_url": f"/content/photos/{quote(rel_path)}",
-                "thumb_url": f"/content/thumbs/{quote(os.path.basename(thumb_path(p)))}"
-            })
-        return gallery
+        return [gallery_item(p) for p in photos]
+
+@app.get("/people/{person_id}")
+def get_person(person_id: int):
+    """One person: all their face crops and the photos they appear in."""
+    with Session(engine) as session:
+        person = session.get(Person, person_id)
+        if not person:
+            raise HTTPException(status_code=404, detail="Person not found")
+        faces = session.exec(select(Face).where(Face.person_id == person_id)).all()
+        photo_ids = sorted({f.photo_id for f in faces})
+        photos = session.exec(
+            select(Photo).where(Photo.id.in_(photo_ids), Photo.status == "processed")
+        ).all() if photo_ids else []
+        return {
+            "person_id": person.id,
+            "name": person.name,
+            "faces": [face_item(f) for f in faces],
+            "photos": [gallery_item(p) for p in photos],
+        }
+
+@app.post("/people/{person_id}/merge")
+def merge_person(person_id: int, body: PersonMerge):
+    """Moves every face of person_id to into_person_id and deletes person_id."""
+    if person_id == body.into_person_id:
+        raise HTTPException(status_code=400, detail="Cannot merge a person into themselves")
+    with Session(engine) as session:
+        source = session.get(Person, person_id)
+        target = session.get(Person, body.into_person_id)
+        if not source or not target:
+            raise HTTPException(status_code=404, detail="Person not found")
+        faces = session.exec(select(Face).where(Face.person_id == person_id)).all()
+        for face in faces:
+            face.person_id = target.id
+            session.add(face)
+        # Keep a name the user gave, if only the merged-away person had one.
+        if target.name == "Unknown" and source.name != "Unknown":
+            target.name = source.name
+            session.add(target)
+        session.delete(source)
+        session.commit()
+        result = {"person_id": target.id, "name": target.name, "moved_faces": len(faces)}
+    _faces_changed()
+    return result
+
+@app.put("/faces/{face_id}/person")
+def assign_face(face_id: int, body: FaceAssign):
+    """Moves one face to another person, a new person, or back to unassigned."""
+    with Session(engine) as session:
+        face = session.get(Face, face_id)
+        if not face:
+            raise HTTPException(status_code=404, detail="Face not found")
+        old_person_id = face.person_id
+        if body.new_person:
+            person = Person(name="Unknown")
+            session.add(person)
+            session.flush()
+            face.person_id = person.id
+        elif body.person_id is not None:
+            if not session.get(Person, body.person_id):
+                raise HTTPException(status_code=404, detail="Person not found")
+            face.person_id = body.person_id
+        else:
+            face.person_id = None
+        session.add(face)
+        session.flush()
+        if old_person_id != face.person_id:
+            _delete_if_empty(session, old_person_id)
+        session.commit()
+        result = face_item(face)
+    _faces_changed()
+    return result
 
 @app.get("/faces")
 def get_faces():

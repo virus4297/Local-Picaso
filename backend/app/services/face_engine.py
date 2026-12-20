@@ -25,6 +25,20 @@ DISTANCE_THRESHOLD = 0.45
 _centroid_cache: dict[int, tuple[np.ndarray, int]] | None = None
 _centroid_lock = Lock()
 
+# The MediaPipe detector is loaded once and reused for every photo.
+_detector = None
+_detector_lock = Lock()
+
+
+def get_detector():
+    global _detector
+    with _detector_lock:
+        if _detector is None:
+            base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
+            options = vision.FaceDetectorOptions(base_options=base_options)
+            _detector = vision.FaceDetector.create_from_options(options)
+        return _detector
+
 
 def invalidate_centroids():
     """Forget cached centroids; call after deleting faces."""
@@ -122,16 +136,15 @@ def delete_faces_for_photo(session: Session, photo_id: int):
 
 def extract_faces(photo_id: int, file_path: str):
     """Detects faces, generates embeddings, groups by person, and saves crops."""
+    # cv2.imread applies the EXIF orientation, so phone photos come out upright.
+    # Detection runs on this same array, so boxes always match the crops.
     cv2_img = cv2.imread(file_path)
     if cv2_img is None:
         raise ValueError(f"OpenCV could not read {file_path}")
 
-    base_options = python.BaseOptions(model_asset_path=MODEL_PATH)
-    options = vision.FaceDetectorOptions(base_options=base_options)
-
-    with vision.FaceDetector.create_from_options(options) as detector:
-        mp_image = mp.Image.create_from_file(file_path)
-        detection_result = detector.detect(mp_image)
+    rgb = np.ascontiguousarray(cv2.cvtColor(cv2_img, cv2.COLOR_BGR2RGB))
+    mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb)
+    detection_result = get_detector().detect(mp_image)
 
     with Session(engine) as session:
         # Re-processing a photo must not duplicate its faces.

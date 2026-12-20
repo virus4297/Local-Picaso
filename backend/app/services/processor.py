@@ -1,6 +1,6 @@
 import os
 import logging
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlmodel import Session, select
 from app.main import engine, Photo, THUMBS_DIR, thumb_path
 from app.services.face_engine import extract_faces
@@ -29,6 +29,8 @@ def process_photos():
 
             try:
                 with Image.open(photo.file_path) as img:
+                    # Rotate per EXIF so phone photos aren't sideways.
+                    img = ImageOps.exif_transpose(img)
                     if img.mode != "RGB":
                         img = img.convert("RGB")
                     img.thumbnail(SIZE)

@@ -7,27 +7,37 @@
         body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #121212; color: #e0e0e0; padding: 30px; line-height: 1.6; }
         h1 { color: #00d4ff; text-shadow: 0 0 10px rgba(0,212,255,0.3); }
         h2 { border-bottom: 1px solid #333; padding-bottom: 10px; margin-top: 40px; color: #bbb; }
-        
-        /* Face Grid */
-        .face-grid { display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px; min-height: 100px; }
-        .face-wrapper { text-align: center; transition: transform 0.2s; }
-        .face-wrapper:hover { transform: scale(1.1); }
-        .face-thumb { width: 90px; height: 90px; object-fit: cover; border-radius: 50%; border: 3px solid #00d4ff; box-shadow: 0 4px 15px rgba(0,0,0,0.5); cursor: pointer; }
-        
+        [hidden] { display: none !important; }
+
         /* Photo Grid */
         .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px; }
         .card { background: #1e1e1e; border-radius: 12px; overflow: hidden; border: 1px solid #333; box-shadow: 0 4px 6px rgba(0,0,0,0.3); }
+        .card a { display: block; }
         .card img { width: 100%; height: 200px; object-fit: cover; display: block; }
         .card-info { padding: 12px; font-size: 0.85rem; background: #252525; }
         .filename { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #888; }
-        
+
         .badge { background: #00d4ff; color: #000; padding: 2px 8px; border-radius: 10px; font-size: 0.7rem; font-weight: bold; }
-.person-card { background: #1e1e1e; border-radius: 16px; padding: 12px; text-align: center; width: 120px; }
-.person-card img { width: 90px; height: 90px; object-fit: cover; border-radius: 50%; border: 3px solid #00d4ff; }
-.person-info { margin-top: 10px; }
-.person-name { width: 100%; border: 1px solid #444; border-radius: 10px; padding: 8px; background: #121212; color: #e0e0e0; }
-.save-button { margin-top: 8px; width: 100%; border: none; border-radius: 10px; padding: 8px; background: #00d4ff; color: #000; font-weight: bold; cursor: pointer; }
-.save-button:disabled { opacity: 0.7; cursor: not-allowed; }
+
+        /* People */
+        .face-grid { display: flex; flex-wrap: wrap; gap: 15px; margin-bottom: 20px; min-height: 100px; }
+        .person-card { background: #1e1e1e; border-radius: 16px; padding: 12px; text-align: center; width: 130px; }
+        .person-card img { width: 90px; height: 90px; object-fit: cover; border-radius: 50%; border: 3px solid #00d4ff; }
+        .person-card img.clickable { cursor: pointer; transition: transform 0.2s; }
+        .person-card img.clickable:hover { transform: scale(1.08); }
+        .person-card.unassigned img { border-color: #666; }
+        .person-info { margin-top: 10px; }
+        input, select { width: 100%; box-sizing: border-box; border: 1px solid #444; border-radius: 10px; padding: 8px; background: #121212; color: #e0e0e0; }
+        button { margin-top: 8px; width: 100%; border: none; border-radius: 10px; padding: 8px; background: #00d4ff; color: #000; font-weight: bold; cursor: pointer; }
+        button.secondary { background: #333; color: #e0e0e0; }
+        button:disabled { opacity: 0.7; cursor: not-allowed; }
+
+        /* Person view */
+        #person-view { background: #1a1a1a; border: 1px solid #333; border-radius: 16px; padding: 20px; margin-top: 30px; }
+        .person-header { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+        .person-header > div { width: 220px; }
+        .person-header button { margin-top: 0; }
+        #back-button { width: auto; padding: 8px 16px; }
     </style>
 </head>
 <body>
@@ -36,21 +46,83 @@
     <h2> People Found <span id="face-count" class="badge">0</span></h2>
     <div id="faces" class="face-grid"></div>
 
-    <h2>📸 Gallery <span id="photo-count" class="badge">0</span></h2>
-    <div id="gallery" class="grid"></div>
+    <section id="person-view" hidden>
+        <button id="back-button" class="secondary">← All photos</button>
+        <h2 id="person-title"></h2>
+        <div class="person-header">
+            <div>
+                <label for="merge-select">Same person as…</label>
+                <select id="merge-select"></select>
+            </div>
+            <div><button id="merge-button">Merge</button></div>
+        </div>
+        <h2>Faces <span id="person-face-count" class="badge">0</span></h2>
+        <div id="person-faces" class="face-grid"></div>
+        <h2>Photos <span id="person-photo-count" class="badge">0</span></h2>
+        <div id="person-photos" class="grid"></div>
+    </section>
+
+    <section id="gallery-view">
+        <h2>📸 Gallery <span id="photo-count" class="badge">0</span></h2>
+        <div id="gallery" class="grid"></div>
+    </section>
 
     <script>
         const API = location.origin;
+        let people = [];            // last /people result
+        let currentPersonId = null; // person shown in the person view
+        let peopleSignature = '';
+        let gallerySignature = '';
+
+        async function api(path, options = {}) {
+            const res = await fetch(`${API}${path}`, {
+                headers: { 'Content-Type': 'application/json' },
+                ...options,
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+        }
+
+        function personLabel(p) {
+            return p.name && p.name !== 'Unknown' ? p.name : `Unknown #${p.person_id}`;
+        }
+
+        // Fills a <select> with every named group except `excludeId`.
+        function fillPersonSelect(select, excludeId, placeholder) {
+            select.innerHTML = '';
+            const first = document.createElement('option');
+            first.value = '';
+            first.textContent = placeholder;
+            select.appendChild(first);
+            people.filter(p => p.person_id && p.person_id !== excludeId).forEach(p => {
+                const opt = document.createElement('option');
+                opt.value = p.person_id;
+                opt.textContent = personLabel(p);
+                select.appendChild(opt);
+            });
+        }
+
+        function photoCard(photo) {
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.innerHTML = `
+                <a target="_blank" rel="noopener"><img loading="lazy"></a>
+                <div class="card-info"><div class="filename"></div></div>
+            `;
+            // Set user-controlled values as properties, never as HTML.
+            card.querySelector('a').href = `${API}${photo.full_url}`;
+            const img = card.querySelector('img');
+            img.src = `${API}${photo.thumb_url}`;
+            img.alt = photo.filename;
+            card.querySelector('.filename').textContent = photo.filename;
+            return card;
+        }
 
         async function savePersonName(personId, name, button) {
             try {
                 button.disabled = true;
-                const res = await fetch(`${API}/people/${personId}`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name })
-                });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                await api(`/people/${personId}`, { method: 'PUT', body: JSON.stringify({ name }) });
+                await refresh();
             } catch (err) {
                 console.error('Failed to save name:', err);
                 alert('Unable to save name. Try again.');
@@ -59,82 +131,175 @@
             }
         }
 
-        async function loadData() {
+        async function assignFace(faceId, body) {
             try {
-                const faceRes = await fetch(`${API}/people`);
-                const faces = await faceRes.json();
-                const faceContainer = document.getElementById('faces');
-                document.getElementById('face-count').innerText = faces.length;
+                await api(`/faces/${faceId}/person`, { method: 'PUT', body: JSON.stringify(body) });
+                await refresh();
+            } catch (err) {
+                console.error('Failed to move face:', err);
+                alert('Unable to move that face. Try again.');
+            }
+        }
 
-                if (faceContainer.children.length !== faces.length) {
-                    faceContainer.innerHTML = '';
-                    faces.forEach(person => {
-                        const div = document.createElement('div');
-                        div.className = 'person-card';
+        function renderPeople() {
+            const container = document.getElementById('faces');
+            document.getElementById('face-count').innerText = people.length;
+            container.innerHTML = '';
 
-                        const cleanUrl = person.url.startsWith('/') ? person.url : `/${person.url}`;
-                        div.innerHTML = `
-                            <img>
-                            <div class="person-info">
-                                <input class="person-name" type="text" placeholder="Name this person" />
-                                <button class="save-button">Save</button>
-                            </div>
-                        `;
-                        // Set user-controlled values as properties, never as HTML.
-                        const img = div.querySelector('img');
-                        img.src = `${API}${cleanUrl}`;
-                        img.alt = `Person ${person.person_id ?? ''}`;
+            people.forEach(person => {
+                const div = document.createElement('div');
+                div.className = 'person-card' + (person.person_id ? '' : ' unassigned');
+                div.innerHTML = `<img><div class="person-info"></div>`;
+                const img = div.querySelector('img');
+                img.src = `${API}${person.url}`;
+                img.alt = person.person_id ? personLabel(person) : 'Unassigned face';
+                const info = div.querySelector('.person-info');
 
-                        const input = div.querySelector('.person-name');
-                        input.value = person.name;
-                        const button = div.querySelector('.save-button');
+                if (person.person_id) {
+                    img.classList.add('clickable');
+                    img.title = 'Show their photos';
+                    img.addEventListener('click', () => openPerson(person.person_id));
 
-                        input.addEventListener('input', () => {
-                            button.disabled = false;
-                        });
-
-                        button.addEventListener('click', () => {
-                            if (!person.person_id) {
-                                alert('Unable to rename an ungrouped face yet.');
-                                return;
-                            }
-                            savePersonName(person.person_id, input.value.trim() || 'Unknown', button);
-                        });
-
-                        faceContainer.appendChild(div);
+                    const input = document.createElement('input');
+                    input.type = 'text';
+                    input.placeholder = 'Name this person';
+                    input.value = person.name === 'Unknown' ? '' : person.name;
+                    const button = document.createElement('button');
+                    button.textContent = 'Save';
+                    button.addEventListener('click', () =>
+                        savePersonName(person.person_id, input.value.trim() || 'Unknown', button));
+                    info.append(input, button);
+                } else {
+                    // Face with no fingerprint: let the user file it by hand.
+                    const select = document.createElement('select');
+                    fillPersonSelect(select, null, 'Assign to…');
+                    const newOpt = document.createElement('option');
+                    newOpt.value = 'new';
+                    newOpt.textContent = 'New person';
+                    select.appendChild(newOpt);
+                    select.addEventListener('change', () => {
+                        if (!select.value) return;
+                        assignFace(person.face_id, select.value === 'new'
+                            ? { new_person: true }
+                            : { person_id: Number(select.value) });
                     });
+                    info.append(select);
+                }
+                container.appendChild(div);
+            });
+        }
+
+        function renderGallery(photos) {
+            const container = document.getElementById('gallery');
+            document.getElementById('photo-count').innerText = photos.length;
+            container.innerHTML = '';
+            photos.forEach(photo => container.appendChild(photoCard(photo)));
+        }
+
+        async function renderPersonView() {
+            if (currentPersonId === null) return;
+            let person;
+            try {
+                person = await api(`/people/${currentPersonId}`);
+            } catch (err) {
+                // The person was merged away or emptied: go back.
+                closePerson();
+                return;
+            }
+            document.getElementById('person-title').textContent = personLabel(person);
+            fillPersonSelect(document.getElementById('merge-select'), person.person_id, 'Choose a person');
+
+            const faces = document.getElementById('person-faces');
+            document.getElementById('person-face-count').innerText = person.faces.length;
+            faces.innerHTML = '';
+            person.faces.forEach(face => {
+                const div = document.createElement('div');
+                div.className = 'person-card';
+                div.innerHTML = `<img><div class="person-info"></div>`;
+                div.querySelector('img').src = `${API}${face.url}`;
+                const info = div.querySelector('.person-info');
+
+                const notThem = document.createElement('button');
+                notThem.className = 'secondary';
+                notThem.textContent = 'Not them';
+                notThem.title = 'Move this face to a new person';
+                notThem.addEventListener('click', () => assignFace(face.face_id, { new_person: true }));
+
+                const move = document.createElement('select');
+                fillPersonSelect(move, person.person_id, 'Move to…');
+                move.addEventListener('change', () => {
+                    if (move.value) assignFace(face.face_id, { person_id: Number(move.value) });
+                });
+                info.append(notThem, move);
+                faces.appendChild(div);
+            });
+
+            const photos = document.getElementById('person-photos');
+            document.getElementById('person-photo-count').innerText = person.photos.length;
+            photos.innerHTML = '';
+            person.photos.forEach(photo => photos.appendChild(photoCard(photo)));
+        }
+
+        function openPerson(personId) {
+            currentPersonId = personId;
+            document.getElementById('person-view').hidden = false;
+            document.getElementById('gallery-view').hidden = true;
+            renderPersonView();
+            document.getElementById('person-view').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function closePerson() {
+            currentPersonId = null;
+            document.getElementById('person-view').hidden = true;
+            document.getElementById('gallery-view').hidden = false;
+        }
+
+        document.getElementById('back-button').addEventListener('click', closePerson);
+
+        document.getElementById('merge-button').addEventListener('click', async (e) => {
+            const target = document.getElementById('merge-select').value;
+            if (!target || currentPersonId === null) return;
+            const button = e.currentTarget;
+            try {
+                button.disabled = true;
+                const merged = await api(`/people/${currentPersonId}/merge`, {
+                    method: 'POST',
+                    body: JSON.stringify({ into_person_id: Number(target) }),
+                });
+                currentPersonId = merged.person_id;
+                await refresh();
+            } catch (err) {
+                console.error('Merge failed:', err);
+                alert('Unable to merge. Try again.');
+            } finally {
+                button.disabled = false;
+            }
+        });
+
+        // Re-renders only what changed, so typing a name isn't wiped by polling.
+        async function refresh(force = true) {
+            try {
+                people = await api('/people');
+                const sig = JSON.stringify(people.map(p => [p.person_id, p.name, p.face_id]));
+                if (force || sig !== peopleSignature) {
+                    peopleSignature = sig;
+                    renderPeople();
+                    await renderPersonView();
                 }
 
-                const photoRes = await fetch(`${API}/gallery`);
-                const photos = await photoRes.json();
-                const galleryContainer = document.getElementById('gallery');
-                document.getElementById('photo-count').innerText = photos.length;
-
-                if (galleryContainer.children.length !== photos.length) {
-                    galleryContainer.innerHTML = '';
-                    photos.forEach(photo => {
-                        const card = document.createElement('div');
-                        card.className = 'card';
-                        card.innerHTML = `
-                            <img>
-                            <div class="card-info">
-                                <div class="filename"></div>
-                            </div>
-                        `;
-                        const img = card.querySelector('img');
-                        img.src = `${API}${photo.thumb_url}`;
-                        img.alt = photo.filename;
-                        card.querySelector('.filename').textContent = photo.filename;
-                        galleryContainer.appendChild(card);
-                    });
+                const photos = await api('/gallery');
+                const gsig = JSON.stringify(photos.map(p => p.id));
+                if (force || gsig !== gallerySignature) {
+                    gallerySignature = gsig;
+                    renderGallery(photos);
                 }
             } catch (err) {
                 console.error('Dashboard Sync Error:', err);
             }
         }
 
-        loadData();
-        setInterval(loadData, 5000);
+        refresh();
+        setInterval(() => refresh(false), 5000);
     </script>
 </body>
 </html>
